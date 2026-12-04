@@ -35,6 +35,7 @@ const P = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   install: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
 }
 export const icon = name =>
@@ -169,10 +170,52 @@ export const toast = (msg, ms = 2600) => {
 
 /* ---------------- Library data ---------------- */
 let libPromise
-export const loadLibrary = () => libPromise ??= fetch('library.json', { cache: 'no-cache' })
-  .then(r => { if (!r.ok) throw new Error(r.status); return r.json() })
-  .catch(() => caches?.match?.('library.json').then(r => r ? r.json() : { title: 'Thư viện', books: [] })
-    ?? { title: 'Thư viện', books: [] })
+const EMPTY = { title: 'Thư viện', books: [] }
+const fetchOrCache = async url => {
+  try {
+    const r = await fetch(url, { cache: 'no-cache' })
+    if (!r.ok) throw new Error(r.status)
+    return r
+  } catch (e) {
+    const r = await caches?.match?.(url)
+    if (r) return r
+    throw e
+  }
+}
+// Thư viện mã hoá: cần ensureUnlocked() (vault.js) trước khi gọi
+export const loadLibrary = () => libPromise ??= (async () => {
+  const { getVault, decrypt } = await import('./vault.js')
+  try {
+    if (await getVault()) {
+      const buf = await (await fetchOrCache('library.enc')).arrayBuffer()
+      return JSON.parse(new TextDecoder().decode(await decrypt(buf)))
+    }
+    return await (await fetchOrCache('library.json')).json()
+  } catch (e) {
+    console.warn('library', e)
+    return EMPTY
+  }
+})()
+
+/** Tải file sách / ảnh bìa (tự giải mã nếu thư viện có mã hoá). */
+export async function fetchBookData(url, encrypted, onProgress) {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  let blob
+  const total = +res.headers.get('content-length') || 0
+  if (res.body && total && onProgress) {
+    const reader = res.body.getReader(); const chunks = []; let got = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value); got += value.length; onProgress(got, total)
+    }
+    blob = new Blob(chunks)
+  } else blob = await res.blob()
+  if (!encrypted) return blob
+  const { decrypt } = await import('./vault.js')
+  return new Blob([await decrypt(await blob.arrayBuffer())])
+}
 
 /* ---------------- Service worker ---------------- */
 export const registerSW = () => {

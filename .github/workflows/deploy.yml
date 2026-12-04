@@ -3,7 +3,9 @@ name: Build & Deploy thư viện
 on:
   push:
     branches: [main]
-  workflow_dispatch:
+  workflow_dispatch:        # nút "Run workflow" – bấm sau khi thêm sách vào Google Drive
+  schedule:
+    - cron: "17 */6 * * *"  # tự đồng bộ từ Google Drive mỗi 6 tiếng
 
 permissions:
   contents: read
@@ -22,23 +24,37 @@ jobs:
         with:
           fetch-depth: 0 # cần lịch sử git để biết ngày thêm sách
 
-      - name: Cache metadata & ảnh bìa
-        uses: actions/cache@v4
-        with:
-          path: .cache
-          key: meta-${{ hashFiles('books/**') }}
-          restore-keys: meta-
+      - id: pages
+        uses: actions/configure-pages@v5
 
-      - name: Cài Calibre (đọc metadata, ảnh bìa)
+      - name: Cài công cụ (Calibre, gdown, cryptography)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends calibre > /dev/null
-          ebook-meta --version
+          pip install --quiet --break-system-packages gdown==6.5.2 cryptography
+
+      - name: Tải sách từ Google Drive
+        env:
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: |
+          if [ -z "$DRIVE_FOLDER_ID" ]; then
+            echo "Chưa đặt secret DRIVE_FOLDER_ID – bỏ qua Google Drive."
+            exit 0
+          fi
+          mkdir -p _drive
+          # --quiet: không in tên file ra log (log của repo public ai cũng xem được)
+          gdown --folder --quiet "https://drive.google.com/drive/folders/$DRIVE_FOLDER_ID" -O _drive > /dev/null 2>&1 \
+            || { echo "::error::Không tải được thư mục Drive. Kiểm tra ID và quyền chia sẻ 'Bất kỳ ai có đường liên kết'."; exit 1; }
+          echo "Đã tải $(find _drive -type f | wc -l) file từ Google Drive."
 
       - name: Dựng thư viện
+        env:
+          LIBRARY_PASSWORD: ${{ secrets.LIBRARY_PASSWORD }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: python3 scripts/build_library.py
 
-      - uses: actions/configure-pages@v5
+      - name: Xoá file gốc trước khi upload
+        run: rm -rf _drive .cache
 
       - uses: actions/upload-pages-artifact@v3
         with:

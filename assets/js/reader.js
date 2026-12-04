@@ -1,7 +1,9 @@
 import {
   $, $$, h, icon, getSettings, saveSettings, applyTheme, resolvedTheme, getProgress, saveProgress,
   localBooks, FORMAT_LABEL, formatFromName, isTextFormat, formatSize, loadLibrary, registerSW,
+  fetchBookData,
 } from './common.js'
+import { ensureUnlocked } from './vault.js'
 
 /* ---------------- Icons ---------------- */
 $('#back-btn').innerHTML = icon('back')
@@ -65,6 +67,7 @@ async function resolveSource() {
   }
   if (params.get('id')) {
     bookId = params.get('id')
+    await ensureUnlocked()
     const lib = await loadLibrary()
     book = lib.books.find(b => b.id === bookId)
     if (!book) throw Object.assign(new Error('notfound'), { userMsg: 'Không tìm thấy sách này trong thư viện. Có thể file đã bị đổi tên hoặc xoá.' })
@@ -75,6 +78,22 @@ async function resolveSource() {
     book = { id: bookId, title: name, authors: [], format: formatFromName(name), path: url, external: true }
   } else {
     location.replace('./'); throw new Error('no book')
+  }
+  if (book.enc) {
+    // sách mã hoá: tải bản mã hoá, giải mã trong trình duyệt
+    const encCover = book.cover; book.cover = null
+    fileUrl = ''
+    showMeta()
+    const blob = await fetchBookData(`${book.path}?v=${book.v}`, true,
+      (got, total) => loaderStatus(`${formatSize(got)} / ${formatSize(total)}`, Math.min(1, got / total)))
+    loaderStatus('Đang giải mã…')
+    const file = new File([blob], book.name || 'book')
+    fileUrl = URL.createObjectURL(file)
+    showMeta()
+    if (encCover) fetchBookData(encCover, true).then(b => {
+      $('#d-cover').src = URL.createObjectURL(b); $('#d-cover').hidden = false
+    }).catch(() => {})
+    return file
   }
   fileUrl = book.external ? book.path : encodePath(book.path)
   showMeta()
@@ -93,7 +112,8 @@ function showMeta() {
   const cover = book.coverUrl || book.cover
   if (cover) { $('#d-cover').src = cover; $('#d-cover').hidden = false }
   $('#dl-btn').href = fileUrl
-  $('#dl-btn').download = book.local ? '' : (book.path || '').split('/').pop()
+  $('#dl-btn').download = book.enc ? (book.name || '') : book.local ? '' : (book.path || '').split('/').pop()
+  $('#dl-btn').hidden = !fileUrl
 }
 
 /* ---------------- UI chung ---------------- */
@@ -465,7 +485,7 @@ function scrollToHeading(href) {
 
 function fixLinks(article) {
   // ảnh & link tương đối tính theo vị trí file markdown trong repo
-  if (book.local) return
+  if (book.local || book.enc) return
   const base = new URL(fileUrl, location.href)
   loadLibrary().then(lib => {
     const byPath = new Map(lib.books.map(b => [new URL(encodePath(b.path), location.href).href, b]))

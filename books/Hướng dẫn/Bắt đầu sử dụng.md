@@ -9,17 +9,9 @@ author: Thư viện
 
 ## Thêm sách vào thư viện
 
-1. Bỏ file sách vào thư mục `books/` trong repo. Mỗi thư mục con sẽ thành một **kệ** (ví dụ `books/Kinh tế/`, `books/Lập trình/`).
-2. Commit và push lên nhánh `main`.
-3. Đợi khoảng 1–3 phút để GitHub Actions dựng lại trang. Sách mới sẽ xuất hiện kèm ảnh bìa, tên sách và tác giả.
+**Cách 1: qua Google Drive (khuyên dùng).** Bỏ file vào thư mục Drive đã kết nối với thư viện. Mỗi thư mục con sẽ thành một **kệ**. Thư viện tự đồng bộ mỗi 6 tiếng; muốn cập nhật ngay thì vào GitHub, tab **Actions**, chọn *Build & Deploy thư viện* rồi bấm **Run workflow**.
 
-```bash
-git add books/
-git commit -m "Thêm sách mới"
-git push
-```
-
-Bạn cũng có thể kéo thả file trực tiếp trên trang web GitHub: mở thư mục `books/`, bấm **Add file → Upload files**.
+**Cách 2: qua repo GitHub.** Bỏ file vào thư mục `books/` rồi commit và push. Lưu ý: file trong repo công khai thì ai cũng tải được bản gốc, dù trang có khoá bằng mật khẩu.
 
 ## Định dạng được hỗ trợ
 
@@ -54,7 +46,10 @@ Bấm **Mở file** ở góc trên (hoặc kéo thả file vào trang). Sách ch
 
 ## Quyền riêng tư
 
-Trang GitHub Pages là **công khai**: ai có đường link đều xem và tải được những gì trong thư mục `books/`. Chỉ đưa lên đó tài liệu của bạn hoặc sách bạn được phép chia sẻ.
+Thư viện được **mã hoá bằng mật khẩu** (AES-256). Trang web chỉ chứa dữ liệu đã mã hoá: không ai đọc được tên sách hay nội dung nếu không có mật khẩu. Sách chỉ được giải mã ngay trong trình duyệt của bạn.
+
+- Nút 🔒 ở góc trên trang chủ dùng để khoá lại và quên mật khẩu trên thiết bị đang dùng.
+- Đổi mật khẩu bằng cách sửa secret `LIBRARY_PASSWORD` trên GitHub rồi chạy lại workflow. Mọi thiết bị sẽ phải nhập mật khẩu mới.
 
 ## Giới hạn của GitHub
 

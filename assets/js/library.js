@@ -1,8 +1,9 @@
 import {
   $, h, icon, getSettings, saveSettings, applyTheme, resolvedTheme, getAllProgress, clearProgress,
   localBooks, FORMAT_LABEL, FORMAT_GROUP, formatFromName, ACCEPT, isTextFormat, formatSize, timeAgo,
-  genCoverStyle, toast, loadLibrary, registerSW, storage,
+  genCoverStyle, toast, loadLibrary, registerSW, storage, fetchBookData,
 } from './common.js'
+import { ensureUnlocked, forget } from './vault.js'
 
 $('#brand-mark').innerHTML = icon('book')
 $('#search-icon').innerHTML = icon('search')
@@ -269,14 +270,38 @@ async function loadLocal() {
   } catch (e) { console.warn('IndexedDB', e); state.local = [] }
 }
 
+registerSW()
+const encrypted = await ensureUnlocked()
+if (encrypted) {
+  const btn = $('#lock-btn')
+  btn.innerHTML = icon('lock'); btn.hidden = false
+  btn.addEventListener('click', () => {
+    if (!confirm('Khoá thư viện và quên mật khẩu trên thiết bị này?')) return
+    forget(); location.reload()
+  })
+}
 const lib = await loadLibrary()
 document.title = lib.title || 'Thư viện'
 $('#lib-title').textContent = lib.title || 'Thư viện'
 $('#lib-subtitle').textContent = lib.subtitle || ''
 if (lib.generated) $('#gen-info').textContent = `Cập nhật ${new Date(lib.generated).toLocaleString('vi-VN')}`
 state.books = lib.books || []
+if (encrypted) for (const b of state.books) if (b.cover) { b.encCover = b.cover; b.cover = null }
 await loadLocal()
 renderFilters()
 render()
 addEventListener('pageshow', e => { if (e.persisted) render() })
-registerSW()
+
+// Ảnh bìa đã mã hoá: giải mã dần rồi vẽ lại
+if (encrypted) {
+  const todo = state.books.filter(b => b.encCover)
+  let i = 0
+  const worker = async () => {
+    while (i < todo.length) {
+      const b = todo[i++]
+      try { b.coverUrl = URL.createObjectURL(await fetchBookData(b.encCover, true)) } catch (e) { console.warn(e) }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()])
+  render()
+}

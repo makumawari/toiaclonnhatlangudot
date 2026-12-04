@@ -41,12 +41,6 @@ console.log(`Có ${books.books.length} cuốn sách`)
 | Thứ Hai | Sổ tay đọc sách | 24 |
 | Thứ Ba | Tài liệu dự án | 12 |
 
-## Ảnh
-
-Ảnh đặt cạnh file `.md` và dùng đường dẫn tương đối sẽ hiển thị bình thường:
-
-![Biểu tượng thư viện](anh/bieu-tuong.svg)
-
 ---
 
 Quay lại [Bắt đầu sử dụng](Bắt%20đầu%20sử%20dụng.md).

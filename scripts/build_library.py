@@ -1,62 +1,70 @@
 #!/usr/bin/env python3
 """
-Quét thư mục books/, đọc metadata (tên sách, tác giả, ảnh bìa) và dựng site tĩnh vào _site/.
+Quét sách và dựng site tĩnh vào _site/.
 
-- Dùng Calibre (`ebook-meta`) nếu có để đọc EPUB / MOBI / AZW / AZW3 / FB2 / PDF.
-  Không có Calibre thì vẫn chạy, chỉ lấy tên file làm tên sách.
-- Markdown: đọc front matter (title/author) hoặc dòng tiêu đề "# ..." đầu tiên.
-- Kết quả metadata được cache theo nội dung file (.cache/) để lần build sau nhanh hơn.
+Nguồn sách:
+  - books/            (trong repo)
+  - _drive/           (thư mục Google Drive, workflow tải về lúc build – không commit)
+
+Chế độ mã hoá (khi có biến môi trường LIBRARY_PASSWORD):
+  - Mỗi file sách / ảnh bìa được mã hoá AES-256-GCM, khoá sinh từ mật khẩu bằng PBKDF2-SHA256.
+  - Danh sách sách (tên, tác giả…) cũng được mã hoá thành library.enc.
+  - Không có file gốc nào, không có tên sách nào được đưa lên trang hay in ra log.
 
 Chạy thử trên máy:
-    python3 scripts/build_library.py
+    python3 scripts/build_library.py                          # công khai
+    LIBRARY_PASSWORD='mat khau dai' python3 scripts/build_library.py   # mã hoá
     python3 -m http.server -d _site 8000
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOKS_DIR = ROOT / "books"
+DRIVE_DIR = ROOT / "_drive"
 OUT = ROOT / "_site"
 CACHE_DIR = ROOT / ".cache"
 CACHE_FILE = CACHE_DIR / "meta-cache.json"
 CACHE_COVERS = CACHE_DIR / "covers"
 CONFIG_FILE = ROOT / "library.config.json"
 
-# Các file / thư mục của ứng dụng được copy sang _site
+PASSWORD = os.environ.get("LIBRARY_PASSWORD", "")
+ENCRYPT = bool(PASSWORD)
+SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
+PBKDF2_ITER = 600_000
+
 APP_FILES = ["index.html", "reader.html", "manifest.webmanifest", "sw.js", "404.html"]
 APP_DIRS = ["assets", "vendor"]
 
 FORMATS = {
-    ".epub": "epub",
-    ".mobi": "mobi",
-    ".prc": "mobi",
-    ".azw": "azw",
-    ".azw3": "azw3",
-    ".kf8": "azw3",
-    ".fb2": "fb2",
-    ".fbz": "fb2",
-    ".cbz": "cbz",
-    ".pdf": "pdf",
-    ".md": "md",
-    ".markdown": "md",
-    ".txt": "txt",
+    ".epub": "epub", ".mobi": "mobi", ".prc": "mobi", ".azw": "azw", ".azw3": "azw3", ".kf8": "azw3",
+    ".fb2": "fb2", ".fbz": "fb2", ".cbz": "cbz", ".pdf": "pdf",
+    ".md": "md", ".markdown": "md", ".txt": "txt",
 }
 TEXT_FORMATS = {"md", "txt"}
 CACHE_VERSION = 2
 
 
 def log(*a):
-    print(*a, file=sys.stderr)
+    print(*a, file=sys.stderr, flush=True)
+
+
+def private(name: str) -> str:
+    """Ở chế độ mã hoá, không in tên file ra log (log của repo public ai cũng xem được)."""
+    return "(ẩn)" if ENCRYPT else name
 
 
 def sha1_file(p: Path) -> str:
@@ -74,16 +82,60 @@ def load_json(p: Path, default):
         return default
 
 
+def ext_of(name: str):
+    n = name.lower()
+    return next((e for e in sorted(FORMATS, key=len, reverse=True) if n.endswith(e)), None)
+
+
 def nice_title_from_filename(p: Path) -> str:
     name = p.name
-    for ext in sorted(FORMATS, key=len, reverse=True):
-        if name.lower().endswith(ext):
-            name = name[: -len(ext)]
-            break
+    e = ext_of(name)
+    if e:
+        name = name[: -len(e)]
     name = re.sub(r"[_]+", " ", name)
-    name = re.sub(r"(?<=\w)-(?=\w)", " ", name) if " " not in name else name
+    if " " not in name:
+        name = re.sub(r"(?<=\w)-(?=\w)", " ", name)
     name = re.sub(r"\s+", " ", name).strip()
     return name[:1].upper() + name[1:] if name else p.name
+
+
+# ---------------------------------------------------------------- Mã hoá
+class Vault:
+    def __init__(self, password: str, salt: bytes):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        self.salt = salt
+        self.key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITER, 32)
+        self.aes = AESGCM(self.key)
+
+    def encrypt(self, data: bytes) -> bytes:
+        iv = secrets.token_bytes(12)
+        return iv + self.aes.encrypt(iv, data, None)
+
+    def decrypt(self, blob: bytes) -> bytes:
+        return self.aes.decrypt(blob[:12], blob[12:], None)
+
+    def obscure(self, s: str) -> str:
+        """Tên file trên site: không đoán được từ tên sách."""
+        return hashlib.sha256(self.key + s.encode("utf-8")).hexdigest()[:20]
+
+
+def make_salt() -> bytes:
+    # Cố định theo repo để khoá không đổi giữa các lần build (thiết bị đã nhớ mật khẩu không bị hỏi lại).
+    seed = os.environ.get("VAULT_SALT_SEED") or os.environ.get("GITHUB_REPOSITORY") or "thu-vien-local"
+    return hashlib.sha256(("thu-vien-vault-v1:" + seed).encode()).digest()[:16]
+
+
+def previous_library(vault: Vault | None) -> dict:
+    """Đọc library.enc của lần deploy trước để giữ nguyên ngày thêm sách."""
+    if not (vault and SITE_URL):
+        return {}
+    try:
+        with urllib.request.urlopen(f"{SITE_URL}/library.enc?{secrets.token_hex(4)}", timeout=20) as r:
+            data = json.loads(vault.decrypt(r.read()))
+        return {b["id"]: b for b in data.get("books", [])}
+    except Exception as e:  # noqa: BLE001
+        log(f"  (không đọc được thư viện cũ: {type(e).__name__})")
+        return {}
 
 
 # ---------------------------------------------------------------- Markdown / TXT
@@ -117,15 +169,11 @@ def text_meta(p: Path, fmt: str) -> dict:
             if para and not para.startswith(("#", "```", "!", "|", "-", "*", ">", "<")):
                 desc = re.sub(r"[*_`\[\]]|\(.*?\)", "", para)
                 break
-    words = len(re.findall(r"\w+", body))
     return {
-        "title": title,
-        "authors": authors,
-        "description": desc[:300],
+        "title": title, "authors": authors, "description": desc[:300],
         "language": meta.get("lang") or meta.get("language"),
         "tags": [t.strip() for t in meta.get("tags", "").strip("[]").split(",") if t.strip()],
-        "words": words,
-        "cover": None,
+        "words": len(re.findall(r"\w+", body)), "cover": None,
     }
 
 
@@ -134,17 +182,16 @@ HAS_CALIBRE = shutil.which("ebook-meta") is not None
 
 
 def calibre_meta(p: Path, cover_out: Path) -> dict:
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", CALIBRE_NO_NATIVE_FILEDIALOGS="1")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env.pop("LIBRARY_PASSWORD", None)
     with tempfile.TemporaryDirectory() as td:
         tmp_cover = Path(td) / "cover.jpg"
         try:
-            r = subprocess.run(
-                ["ebook-meta", str(p), f"--get-cover={tmp_cover}"],
-                capture_output=True, text=True, timeout=180, env=env,
-            )
+            r = subprocess.run(["ebook-meta", str(p), f"--get-cover={tmp_cover}"],
+                               capture_output=True, text=True, timeout=300, env=env)
             out = r.stdout
         except Exception as e:  # noqa: BLE001
-            log(f"  ! ebook-meta lỗi với {p.name}: {e}")
+            log(f"  ! ebook-meta lỗi với {private(p.name)}: {type(e).__name__}")
             return {}
         fields: dict[str, str] = {}
         last = None
@@ -161,20 +208,16 @@ def calibre_meta(p: Path, cover_out: Path) -> dict:
             shutil.copyfile(tmp_cover, cover_out)
             cover = cover_out.name
     authors = []
-    if fields.get("Author(s)"):
-        for a in fields["Author(s)"].split(" & "):
-            a = re.sub(r"\s*\[.*?\]\s*$", "", a).strip()
-            if a and a.lower() != "unknown":
-                authors.append(a)
+    for a in (fields.get("Author(s)") or "").split(" & "):
+        a = re.sub(r"\s*\[.*?\]\s*$", "", a).strip()
+        if a and a.lower() != "unknown":
+            authors.append(a)
     title = fields.get("Title")
-    if title and title.lower() in {"unknown", ""}:
+    if title and title.lower() == "unknown":
         title = None
-    desc = re.sub(r"<[^>]+>", " ", fields.get("Comments", ""))
-    desc = re.sub(r"\s+", " ", desc).strip()
+    desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", fields.get("Comments", ""))).strip()
     return {
-        "title": title,
-        "authors": authors,
-        "description": desc[:300],
+        "title": title, "authors": authors, "description": desc[:300],
         "language": (fields.get("Languages") or "").split(",")[0].strip() or None,
         "tags": [t.strip() for t in fields.get("Tags", "").split(",") if t.strip()],
         "publisher": fields.get("Publisher"),
@@ -185,7 +228,6 @@ def calibre_meta(p: Path, cover_out: Path) -> dict:
 
 # ---------------------------------------------------------------- Git dates
 def git_added_dates() -> dict[str, str]:
-    """Ngày file được thêm vào repo (commit đầu tiên chứa file)."""
     try:
         out = subprocess.run(
             ["git", "-c", "core.quotepath=off", "log", "--diff-filter=A",
@@ -200,131 +242,154 @@ def git_added_dates() -> dict[str, str]:
         if line.startswith("@@"):
             cur = line[2:]
         elif line.strip() and cur:
-            dates[line.strip()] = cur  # log đi từ mới -> cũ, giữ lần thêm cũ nhất
+            dates[line.strip()] = cur
     return dates
 
 
 # ---------------------------------------------------------------- Main
+def iter_sources():
+    """(file, id_key, category) cho mọi file sách."""
+    config = load_json(CONFIG_FILE, {})
+    for root, prefix, top_cat in ((BOOKS_DIR, "books", ""), (DRIVE_DIR, "drive", config.get("drive_category", "Google Drive"))):
+        if not root.exists():
+            continue
+        for p in sorted(x for x in root.rglob("*") if x.is_file()):
+            rel_parts = p.relative_to(root).parts
+            if any(part.startswith(".") for part in rel_parts) or not ext_of(p.name):
+                continue
+            category = rel_parts[0] if len(rel_parts) > 1 else top_cat
+            yield p, f"{prefix}/{'/'.join(rel_parts)}", category
+
+
 def main() -> int:
     config = load_json(CONFIG_FILE, {})
+    if DRIVE_DIR.exists() and any(DRIVE_DIR.rglob("*")) and not ENCRYPT:
+        log("✗ Có sách tải từ Google Drive nhưng chưa đặt LIBRARY_PASSWORD.")
+        log("  Dừng lại để không đưa sách lên trang công khai. Hãy thêm secret LIBRARY_PASSWORD.")
+        return 1
+
+    vault = Vault(PASSWORD, make_salt()) if ENCRYPT else None
+    log(f"Chế độ: {'MÃ HOÁ' if ENCRYPT else 'công khai'} · Calibre: {'có' if HAS_CALIBRE else 'không'}")
+
     cache = load_json(CACHE_FILE, {})
     if cache.get("_version") != CACHE_VERSION:
         cache = {"_version": CACHE_VERSION}
     CACHE_COVERS.mkdir(parents=True, exist_ok=True)
-    added = git_added_dates()
+    added_git = git_added_dates()
+    prev = previous_library(vault)
 
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir()
-    (OUT / "covers").mkdir()
+    (OUT / ("data" if ENCRYPT else "covers")).mkdir()
 
-    if not HAS_CALIBRE:
-        log("⚠ Không tìm thấy Calibre (ebook-meta) – sách điện tử sẽ dùng tên file làm tên sách.")
-
-    books = []
-    used_hashes = set()
-    files = sorted(p for p in BOOKS_DIR.rglob("*") if p.is_file()) if BOOKS_DIR.exists() else []
-    for p in files:
-        rel = p.relative_to(ROOT).as_posix()
-        if any(part.startswith(".") for part in p.relative_to(BOOKS_DIR).parts):
-            continue
-        ext = next((e for e in sorted(FORMATS, key=len, reverse=True) if p.name.lower().endswith(e)), None)
-        if not ext:
-            # ảnh, file đính kèm của markdown... vẫn được copy nhưng không thành "sách"
-            continue
-        fmt = FORMATS[ext]
+    books, used = [], set()
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for i, (p, key, category) in enumerate(iter_sources(), 1):
+        fmt = FORMATS[ext_of(p.name)]
         digest = sha1_file(p)
-        used_hashes.add(digest)
+        used.add(digest)
         meta = cache.get(digest)
         if meta is None:
-            log(f"• Đọc metadata: {rel}")
+            log(f"• [{i}] đọc metadata: {private(key)}")
             if fmt in TEXT_FORMATS:
                 meta = text_meta(p, fmt)
             elif HAS_CALIBRE:
                 meta = calibre_meta(p, CACHE_COVERS / f"{digest[:16]}.jpg")
             else:
                 meta = {}
-            if meta or HAS_CALIBRE or fmt in TEXT_FORMATS:
-                cache[digest] = meta
+            cache[digest] = meta
         meta = meta or {}
 
-        cover_url = None
-        if meta.get("cover"):
-            src = CACHE_COVERS / meta["cover"]
-            if src.exists():
-                shutil.copyfile(src, OUT / "covers" / meta["cover"])
-                cover_url = f"covers/{meta['cover']}"
-
-        parts = p.relative_to(BOOKS_DIR).parts
-        category = parts[0] if len(parts) > 1 else ""
+        book_id = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
         st = p.stat()
         book = {
-            "id": hashlib.sha1(rel.encode("utf-8")).hexdigest()[:12],
+            "id": book_id,
             "title": meta.get("title") or nice_title_from_filename(p),
             "authors": meta.get("authors") or [],
             "format": fmt,
-            "path": rel,
             "size": st.st_size,
             "v": digest[:8],
             "category": category,
-            "cover": cover_url,
-            "added": added.get(rel) or datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(),
+            "cover": None,
+            "added": added_git.get(key) or prev.get(book_id, {}).get("added")
+                     or (now if key.startswith("drive/") else datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()),
         }
+        cover_src = CACHE_COVERS / meta["cover"] if meta.get("cover") else None
+        if ENCRYPT:
+            name = vault.obscure(key + digest)
+            (OUT / "data" / f"{name}.bin").write_bytes(vault.encrypt(p.read_bytes()))
+            book.update(path=f"data/{name}.bin", name=p.name, enc=True)
+            if cover_src and cover_src.exists():
+                cname = vault.obscure("cover:" + digest)
+                (OUT / "data" / f"{cname}.bin").write_bytes(vault.encrypt(cover_src.read_bytes()))
+                book["cover"] = f"data/{cname}.bin"
+        else:
+            book["path"] = key  # books/...
+            if cover_src and cover_src.exists():
+                shutil.copyfile(cover_src, OUT / "covers" / meta["cover"])
+                book["cover"] = f"covers/{meta['cover']}"
         for k in ("description", "language", "tags", "publisher", "published", "words"):
             if meta.get(k):
                 book[k] = meta[k]
         books.append(book)
 
-    # Dọn cache không còn dùng
-    for k in [k for k in cache if k != "_version" and k not in used_hashes]:
+    for k in [k for k in cache if k != "_version" and k not in used]:
         c = cache.pop(k) or {}
         if c.get("cover"):
             (CACHE_COVERS / c["cover"]).unlink(missing_ok=True)
-    CACHE_DIR.mkdir(exist_ok=True)
     CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=1), "utf-8")
 
     books.sort(key=lambda b: b["added"], reverse=True)
     library = {
         "title": config.get("title", "Thư viện của tôi"),
         "subtitle": config.get("subtitle", ""),
-        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated": now,
         "books": books,
     }
 
-    # Copy ứng dụng
     for f in APP_FILES:
         if (ROOT / f).exists():
             shutil.copy2(ROOT / f, OUT / f)
     for d in APP_DIRS:
         shutil.copytree(ROOT / d, OUT / d)
-    if BOOKS_DIR.exists():
-        shutil.copytree(BOOKS_DIR, OUT / "books", ignore=shutil.ignore_patterns(".*"))
-    (OUT / "library.json").write_text(json.dumps(library, ensure_ascii=False, indent=1), "utf-8")
     (OUT / ".nojekyll").write_text("")
 
-    # Service worker: gắn version + danh sách file cần cache sẵn
-    version = (os.environ.get("GITHUB_SHA") or hashlib.sha1(
-        json.dumps(library, sort_keys=True).encode()).hexdigest())[:10]
-    precache = ["./", "index.html", "reader.html", "manifest.webmanifest", "library.json"]
-    for d in ("assets",):
-        precache += sorted(x.relative_to(OUT).as_posix() for x in (OUT / d).rglob("*") if x.is_file())
-    precache += [
-        "vendor/markdown-it.min.js", "vendor/purify.min.js", "vendor/hljs/highlight.min.js",
-        "vendor/hljs/github.min.css", "vendor/hljs/github-dark.min.css",
-    ]
-    precache += sorted(
-        x.relative_to(OUT).as_posix() for x in (OUT / "vendor/foliate-js").rglob("*.js")
-        if "pdfjs" not in x.parts
-    )
+    lib_bytes = json.dumps(library, ensure_ascii=False).encode("utf-8")
+    if ENCRYPT:
+        (OUT / "library.enc").write_bytes(vault.encrypt(lib_bytes))
+        (OUT / "vault.json").write_text(json.dumps({
+            "v": 1, "kdf": "PBKDF2-SHA256", "iterations": PBKDF2_ITER,
+            "salt": base64.b64encode(vault.salt).decode(),
+            "check": base64.b64encode(vault.encrypt(b"thu-vien-ok")).decode(),
+        }), "utf-8")
+        lib_files = ["vault.json", "library.enc"]
+    else:
+        if BOOKS_DIR.exists():
+            shutil.copytree(BOOKS_DIR, OUT / "books", ignore=shutil.ignore_patterns(".*"))
+        (OUT / "library.json").write_bytes(lib_bytes)
+        lib_files = ["library.json"]
+
+    version = (os.environ.get("GITHUB_SHA") or hashlib.sha1(lib_bytes).hexdigest())[:10] + secrets.token_hex(2)
+    precache = ["./", "index.html", "reader.html", "manifest.webmanifest", *lib_files]
+    precache += sorted(x.relative_to(OUT).as_posix() for x in (OUT / "assets").rglob("*") if x.is_file())
+    precache += ["vendor/markdown-it.min.js", "vendor/purify.min.js", "vendor/hljs/highlight.min.js",
+                 "vendor/hljs/github.min.css", "vendor/hljs/github-dark.min.css"]
+    precache += sorted(x.relative_to(OUT).as_posix() for x in (OUT / "vendor/foliate-js").rglob("*.js")
+                       if "pdfjs" not in x.parts)
     sw = (OUT / "sw.js").read_text("utf-8")
     sw = sw.replace("__VERSION__", version).replace("__PRECACHE__", json.dumps(precache, indent=1))
     (OUT / "sw.js").write_text(sw, "utf-8")
 
     total = sum(b["size"] for b in books)
-    log(f"✓ {len(books)} cuốn sách / tài liệu ({total / 1048576:.1f} MB) → {OUT.relative_to(ROOT)}/")
+    log(f"✓ {len(books)} cuốn ({total / 1048576:.1f} MB){' – đã mã hoá' if ENCRYPT else ''} → _site/")
     site_size = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())
-    if site_size > 900 * 1048576:
-        log(f"⚠ Site nặng {site_size / 1048576:.0f} MB – GitHub Pages giới hạn 1 GB.")
+    big = [b for b in books if b["size"] > 95 * 1048576]
+    if big:
+        log(f"⚠ {len(big)} file lớn hơn 95 MB – nên tách nhỏ.")
+    if site_size > 950 * 1048576:
+        log(f"✗ Site nặng {site_size / 1048576:.0f} MB – vượt giới hạn 1 GB của GitHub Pages.")
+        return 1
     return 0
 
 

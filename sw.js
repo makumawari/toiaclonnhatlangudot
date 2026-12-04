@@ -17,7 +17,7 @@ self.addEventListener('activate', e => {
   })())
 })
 
-const isBook = url => /\/(books|covers)\//.test(url.pathname)
+const isBook = url => /\/(books|covers|data)\//.test(url.pathname)
 
 self.addEventListener('fetch', e => {
   const req = e.request
@@ -26,7 +26,7 @@ self.addEventListener('fetch', e => {
   if (url.origin !== location.origin) return
 
   // library.json & trang HTML: ưu tiên mạng để luôn thấy sách mới
-  if (url.pathname.endsWith('/library.json') || req.mode === 'navigate') {
+  if (/\/(library\.json|library\.enc|vault\.json)$/.test(url.pathname) || req.mode === 'navigate') {
     e.respondWith((async () => {
       try {
         const res = await fetch(req, { cache: 'no-cache' })
