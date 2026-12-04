@@ -31,7 +31,8 @@ Khi đặt secret `LIBRARY_PASSWORD`, toàn bộ sách, ảnh bìa và danh sác
 | Secret (Settings → Secrets and variables → Actions) | Ý nghĩa |
 |---|---|
 | `LIBRARY_PASSWORD` | Mật khẩu thư viện. Nên dài, ví dụ một câu 4–5 từ |
-| `DRIVE_FOLDER_ID` | ID thư mục Google Drive chứa sách. Thư mục phải chia sẻ ở chế độ "Bất kỳ ai có đường liên kết" |
+| `DRIVE_FOLDER_ID` | ID thư mục Google Drive chứa sách (đoạn cuối của link thư mục) |
+| `GDRIVE_SA_JSON` | Nội dung file khoá JSON của service account. Chia sẻ thư mục Drive cho email service account với quyền **Người xem**. Không đặt secret này thì thư mục phải để chế độ "Bất kỳ ai có đường liên kết" |
 
 - Sách trên Drive được tải về lúc build và **không bao giờ được commit vào repo**.
 - Nếu đặt `DRIVE_FOLDER_ID` mà thiếu `LIBRARY_PASSWORD`, build sẽ dừng lại để sách không bị đưa lên trang ở dạng công khai.

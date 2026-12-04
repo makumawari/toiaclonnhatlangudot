@@ -27,24 +27,39 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
 
-      - name: Cài công cụ (Calibre, gdown, cryptography)
+      - name: Cài công cụ (Calibre, rclone, cryptography)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends calibre > /dev/null
-          pip install --quiet --break-system-packages gdown==6.5.2 cryptography
+          sudo apt-get install -y -qq --no-install-recommends calibre rclone > /dev/null
+          pip install --quiet --break-system-packages cryptography gdown==6.5.2
 
       - name: Tải sách từ Google Drive
         env:
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
         run: |
           if [ -z "$DRIVE_FOLDER_ID" ]; then
             echo "Chưa đặt secret DRIVE_FOLDER_ID – bỏ qua Google Drive."
             exit 0
           fi
           mkdir -p _drive
-          # --quiet: không in tên file ra log (log của repo public ai cũng xem được)
-          gdown --folder --quiet "https://drive.google.com/drive/folders/$DRIVE_FOLDER_ID" -O _drive > /dev/null 2>&1 \
-            || { echo "::error::Không tải được thư mục Drive. Kiểm tra ID và quyền chia sẻ 'Bất kỳ ai có đường liên kết'."; exit 1; }
+          # Không in tên file ra log (log của repo public ai cũng xem được)
+          if [ -n "$GDRIVE_SA_JSON" ]; then
+            echo "Dùng service account (thư mục Drive riêng tư)."
+            export RCLONE_CONFIG_GD_TYPE=drive
+            export RCLONE_CONFIG_GD_SCOPE=drive.readonly
+            export RCLONE_CONFIG_GD_ROOT_FOLDER_ID="$DRIVE_FOLDER_ID"
+            export RCLONE_CONFIG_GD_SERVICE_ACCOUNT_CREDENTIALS="$GDRIVE_SA_JSON"
+            if ! rclone copy gd: _drive --drive-acknowledge-abuse --transfers 4 > /tmp/rclone.log 2>&1; then
+              grep -oE "googleapi: Error [0-9]+: [^,]{0,120}" /tmp/rclone.log | sort -u | head -3
+              echo "::error::Không tải được thư mục Drive. Kiểm tra: đã chia sẻ thư mục cho email service account chưa, Drive API đã bật chưa, DRIVE_FOLDER_ID có đúng không."
+              exit 1
+            fi
+          else
+            echo "Không có GDRIVE_SA_JSON – tải qua đường liên kết công khai (gdown)."
+            gdown --folder --quiet "https://drive.google.com/drive/folders/$DRIVE_FOLDER_ID" -O _drive > /dev/null 2>&1 \
+              || { echo "::error::Không tải được thư mục Drive. Thư mục phải chia sẻ 'Bất kỳ ai có đường liên kết', hoặc dùng service account."; exit 1; }
+          fi
           echo "Đã tải $(find _drive -type f | wc -l) file từ Google Drive."
 
       - name: Dựng thư viện
