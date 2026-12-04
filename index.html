@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Thư viện</title>
+  <meta name="description" content="Thư viện sách cá nhân – đọc EPUB, MOBI, AZW3, PDF, Markdown ngay trên trình duyệt.">
+  <meta name="theme-color" content="#f7f4ee">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script>
+    // áp theme sớm để không bị nháy màu
+    try { const t = (JSON.parse(localStorage.getItem('lib:settings')) || {}).theme || 'auto';
+      document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t } catch {}
+  </script>
+</head>
+<body>
+  <header class="lib-header">
+    <div class="inner">
+      <a class="brand" href="./">
+        <span class="brand-mark" id="brand-mark"></span>
+        <span style="min-width:0">
+          <h1 id="lib-title">Thư viện</h1>
+          <p id="lib-subtitle"></p>
+        </span>
+      </a>
+      <button class="icon-btn" id="install-btn" title="Cài như ứng dụng" hidden></button>
+      <button class="icon-btn" id="theme-btn" title="Đổi giao diện sáng / tối"></button>
+      <button class="btn primary" id="open-btn" title="Mở sách từ máy của bạn (không tải lên mạng)">
+        <span id="open-icon"></span><span class="lbl">Mở file</span>
+      </button>
+      <input type="file" id="file-input" multiple hidden>
+    </div>
+  </header>
+
+  <main class="lib-main">
+    <div class="toolbar">
+      <label class="search">
+        <span id="search-icon"></span>
+        <span class="sr-only">Tìm sách</span>
+        <input type="search" id="q" placeholder="Tìm theo tên sách, tác giả, thư mục…  ( / )" autocomplete="off">
+      </label>
+      <select class="select" id="category" aria-label="Thư mục" hidden></select>
+      <select class="select" id="sort" aria-label="Sắp xếp">
+        <option value="added">Mới thêm</option>
+        <option value="recent">Đọc gần đây</option>
+        <option value="title">Tên A → Z</option>
+        <option value="author">Tác giả</option>
+        <option value="size">Dung lượng</option>
+      </select>
+      <button class="icon-btn" id="view-btn" title="Dạng lưới / danh sách"></button>
+    </div>
+    <div class="chips" id="chips"></div>
+
+    <section class="shelf" id="continue-shelf" hidden>
+      <div class="shelf-head"><h2>Đọc tiếp</h2></div>
+      <div class="row" id="continue"></div>
+    </section>
+
+    <section class="shelf" id="local-shelf" hidden>
+      <div class="shelf-head">
+        <h2>Trên thiết bị này</h2>
+        <span class="count" id="local-count"></span>
+        <span class="spacer"></span>
+        <span class="count">Chỉ lưu trong trình duyệt này, không tải lên mạng</span>
+      </div>
+      <div class="grid" id="local"></div>
+    </section>
+
+    <section class="shelf">
+      <div class="shelf-head">
+        <h2 id="all-title">Tất cả</h2>
+        <span class="count" id="all-count"></span>
+      </div>
+      <div class="grid" id="books">
+        <div class="card skeleton"><div class="cover"></div></div>
+        <div class="card skeleton"><div class="cover"></div></div>
+        <div class="card skeleton"><div class="cover"></div></div>
+        <div class="card skeleton"><div class="cover"></div></div>
+        <div class="card skeleton"><div class="cover"></div></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="lib-footer">
+    <span id="gen-info"></span>
+    <span>Hỗ trợ: EPUB · MOBI · AZW · AZW3 · FB2 · CBZ · PDF · Markdown · TXT</span>
+  </footer>
+
+  <div class="drop-hint" id="drop-hint" hidden>Thả file vào đây để đọc</div>
+
+  <script type="module" src="assets/js/library.js"></script>
+</body>
+</html>

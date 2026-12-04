@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Đang mở…</title>
+  <meta name="theme-color" content="#f7f4ee">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script>
+    try { const t = (JSON.parse(localStorage.getItem('lib:settings')) || {}).theme || 'auto';
+      document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t } catch {}
+  </script>
+</head>
+<body class="reader">
+  <header class="r-top">
+    <a class="icon-btn" id="back-btn" href="./" title="Về kệ sách"></a>
+    <button class="icon-btn" id="toc-btn" title="Mục lục & tìm kiếm (T)"></button>
+    <div class="r-title"><b id="r-title"></b><span id="r-author"></span></div>
+    <button class="icon-btn" id="fs-btn" title="Toàn màn hình (F)"></button>
+    <a class="icon-btn" id="dl-btn" title="Tải file gốc" download></a>
+    <button class="icon-btn" id="settings-btn" title="Cỡ chữ, giao diện (A)" aria-expanded="false"></button>
+  </header>
+
+  <main id="viewer" aria-live="polite"></main>
+
+  <button class="page-nav prev" id="prev-btn" title="Trang trước (←)" hidden></button>
+  <button class="page-nav next" id="next-btn" title="Trang sau (→)" hidden></button>
+
+  <footer class="r-bottom">
+    <div class="r-progress">
+      <input type="range" id="slider" min="0" max="1" step="any" value="0" aria-label="Vị trí trong sách">
+      <span class="pct" id="pct">0%</span>
+    </div>
+    <div class="r-loc" id="loc">&nbsp;</div>
+  </footer>
+
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="drawer" aria-label="Mục lục">
+    <div class="drawer-head">
+      <img id="d-cover" alt="" hidden>
+      <div><b id="d-title"></b><span id="d-author"></span></div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="toc">Mục lục</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="search">Tìm trong sách</button>
+    </div>
+    <div class="drawer-body">
+      <div id="tab-toc"><ol class="toc" id="toc"></ol></div>
+      <div id="tab-search" hidden>
+        <div class="search-box"><input type="search" id="search-q" placeholder="Nhập từ cần tìm rồi Enter…" enterkeyhint="search"></div>
+        <div class="search-status" id="search-status"></div>
+        <div id="search-results"></div>
+      </div>
+    </div>
+  </aside>
+
+  <section class="panel" id="panel" hidden aria-label="Tuỳ chỉnh hiển thị">
+    <div>
+      <h4>Giao diện</h4>
+      <div class="swatches">
+        <button class="swatch light" data-theme="light">Sáng</button>
+        <button class="swatch sepia" data-theme="sepia">Giấy</button>
+        <button class="swatch dark" data-theme="dark">Tối</button>
+      </div>
+    </div>
+    <div class="ctl-text">
+      <h4>Cỡ chữ</h4>
+      <div class="stepper">
+        <button id="fs-dec" aria-label="Giảm cỡ chữ">A−</button>
+        <output id="fs-val">100%</output>
+        <button id="fs-inc" aria-label="Tăng cỡ chữ">A+</button>
+      </div>
+    </div>
+    <div class="ctl-text">
+      <h4>Giãn dòng</h4>
+      <div class="seg" id="spacing-seg">
+        <button data-v="1.35">Hẹp</button><button data-v="1.6">Vừa</button><button data-v="1.9">Rộng</button>
+      </div>
+    </div>
+    <div class="ctl-text">
+      <h4>Phông chữ</h4>
+      <div class="seg" id="font-seg">
+        <button data-v="serif">Có chân</button><button data-v="sans">Không chân</button><button data-v="original">Gốc</button>
+      </div>
+    </div>
+    <div class="ctl-flow">
+      <h4>Cách đọc</h4>
+      <div class="seg" id="flow-seg">
+        <button data-v="paginated">Lật trang</button><button data-v="scrolled">Cuộn dọc</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="r-overlay" id="overlay">
+    <div class="loader" id="loader">
+      <div class="t" id="loader-title">Đang mở sách…</div>
+      <div class="bar indeterminate" id="loader-bar"><i></i></div>
+      <div class="s" id="loader-status">&nbsp;</div>
+    </div>
+  </div>
+
+  <link rel="stylesheet" href="vendor/hljs/github.min.css" id="hljs-light" disabled>
+  <link rel="stylesheet" href="vendor/hljs/github-dark.min.css" id="hljs-dark" disabled>
+  <script type="module" src="assets/js/reader.js"></script>
+</body>
+</html>

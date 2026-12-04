@@ -1,0 +1,55 @@
+name: Build & Deploy thư viện
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # cần lịch sử git để biết ngày thêm sách
+
+      - name: Cache metadata & ảnh bìa
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: meta-${{ hashFiles('books/**') }}
+          restore-keys: meta-
+
+      - name: Cài Calibre (đọc metadata, ảnh bìa)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends calibre > /dev/null
+          ebook-meta --version
+
+      - name: Dựng thư viện
+        run: python3 scripts/build_library.py
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
